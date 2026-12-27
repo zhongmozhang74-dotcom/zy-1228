@@ -714,7 +714,11 @@
     pointer-events: none;
     overflow: hidden;
     z-index: 75;
+    opacity: 1;
+    transition: opacity 420ms ease;
   }
+
+  #danmaku-layer.is-fading { opacity: 0; }
 
   #pop-layer {
     position: fixed;
@@ -1290,7 +1294,7 @@
     justify-content: flex-end;
   }
 
-  /* 独立彩蛋视频卡片（video_2_clean.mp4） */
+  /* 独立彩蛋视频卡片（./assets/video2.mp4） */
   .video-card-body {
     display: flex;
     flex-direction: column;
@@ -2407,7 +2411,7 @@
 
     <div class="video-card-body">
       <div class="egg-video-frame" id="egg-video-frame">
-        <video id="egg-video" class="egg-video" src="./video_2_clean.mp4" controls playsinline webkit-playsinline x5-playsinline="true" x5-video-player-type="h5" x5-video-player-fullscreen="false" preload="none"></video>
+        <video id="egg-video" class="egg-video" src="./assets/video2.mp4" controls playsinline webkit-playsinline x5-playsinline="true" x5-video-player-type="h5" x5-video-player-fullscreen="false" preload="none"></video>
       </div>
       <p class="video-note" id="egg-video-note">播放时会自动暂停背景音乐，暂停或播完后自动恢复~</p>
     </div>
@@ -3341,12 +3345,66 @@
   let userEnabledCakeVideo = false;
   let pendingFireworksAfterCakeVideo = false;
   let cakeVideoAutoTimer = null;
+  let cakeVideoGraceTimer = null;
+  let dmFadeTimer = null;
+  let postCandleDmTimers = [];
+  let waitingForCakeVideoReady = false;
 
   function ensureCakeVideoSrc() {
     if (!cakeBgVideo.getAttribute('src') && cakeBgVideo.dataset.src) {
       cakeBgVideo.src = cakeBgVideo.dataset.src;
     }
   }
+
+  function clearPostCandleSequence() {
+    clearTimeout(cakeVideoAutoTimer);
+    clearTimeout(cakeVideoGraceTimer);
+    clearTimeout(dmFadeTimer);
+    cakeVideoAutoTimer = null;
+    cakeVideoGraceTimer = null;
+    dmFadeTimer = null;
+    waitingForCakeVideoReady = false;
+    postCandleDmTimers.forEach((id) => clearTimeout(id));
+    postCandleDmTimers = [];
+    if (dmLayer) dmLayer.classList.remove('is-fading');
+  }
+
+  function fadeOutDanmakuThenPlayCakeVideo() {
+    if (candleLit || document.body.classList.contains('is-starry')) return;
+    waitingForCakeVideoReady = false;
+    clearTimeout(cakeVideoGraceTimer);
+    cakeVideoGraceTimer = null;
+    if (dmLayer) dmLayer.classList.add('is-fading');
+    clearTimeout(dmFadeTimer);
+    dmFadeTimer = setTimeout(() => {
+      if (dmLayer) {
+        dmLayer.innerHTML = '';
+        dmLayer.classList.remove('is-fading');
+      }
+      if (candleLit || document.body.classList.contains('is-starry')) return;
+      userEnabledCakeVideo = true;
+      cakeBubble.textContent = '呼！快看专属画面与烟花秀！';
+      cakeStatus.textContent = '愿望已接收';
+      playCakeVideo({ showFallbackOnFail: true, restartIfEnded: true });
+    }, 420);
+  }
+
+  function preloadCakeVideoSilently() {
+    if (!cakeBgVideo || cakeBgVideo.style.display === 'none') return;
+    cakeBgVideo.setAttribute('preload', 'auto');
+    cakeBgVideo.preload = 'auto';
+    const hadSrc = Boolean(cakeBgVideo.getAttribute('src'));
+    ensureCakeVideoSrc();
+    if (!hadSrc || cakeBgVideo.readyState < 3) {
+      try { cakeBgVideo.load(); } catch (_) {}
+    }
+  }
+
+  cakeBgVideo.addEventListener('canplay', () => {
+    if (waitingForCakeVideoReady && !candleLit) {
+      fadeOutDanmakuThenPlayCakeVideo();
+    }
+  });
 
   function isAnyVideoPlaying() {
     return (!cakeBgVideo.paused && !cakeBgVideo.ended) || (!eggVideo.paused && !eggVideo.ended);
@@ -3412,6 +3470,7 @@
   cakeVidToggle.addEventListener('click', (e) => {
     e.stopPropagation();
     SFX.unlock();
+    clearPostCandleSequence();
     if (cakeBgVideo.paused) {
       userEnabledCakeVideo = true;
       playCakeVideo({ showFallbackOnFail: true, restartIfEnded: true });
@@ -3424,11 +3483,22 @@
     }
   });
 
+  let eggVideoPreloaded = false;
+
   cakeBgVideo.addEventListener('play', () => {
     cakeVidFallback.hidden = true;
     cakeBgVideo.classList.add('is-visible');
     setCakeVidBtnUI(true);
     syncCanvasWithVideo();
+    // 错峰静默预加载第二个独立视频（./assets/video2.mp4），仅触发一次
+    if (!eggVideoPreloaded && eggVideo) {
+      eggVideoPreloaded = true;
+      eggVideo.setAttribute('preload', 'auto');
+      eggVideo.preload = 'auto';
+      if (eggVideo.readyState < 3) {
+        try { eggVideo.load(); } catch (_) {}
+      }
+    }
   });
   cakeBgVideo.addEventListener('pause', () => { setCakeVidBtnUI(false); syncCanvasWithVideo(); });
   cakeBgVideo.addEventListener('ended', () => {
@@ -3462,11 +3532,17 @@
     eggVideoNote.textContent = '视频已就绪，点击 ▶ 播放（会自动暂停背景音乐与动效）';
   });
   eggVideo.addEventListener('error', () => {
-    eggVideoNote.textContent = '视频加载失败：请确认网络畅通或 video_2_clean.mp4 与 HTML 同目录';
+    eggVideoNote.textContent = '视频加载失败：请确认网络畅通或 ./assets/video2.mp4 存在';
   });
 
   eggVideo.addEventListener('play', () => {
+    // 切换到第二个视频时立即停止并释放第一个视频，避免双视频同时解码掉帧
+    clearPostCandleSequence();
+    userEnabledCakeVideo = false;
+    cakeVidFallback.hidden = true;
+    cakeBgVideo.classList.remove('is-visible');
     try { cakeBgVideo.pause(); } catch (_) {}
+    setCakeVidBtnUI(false);
     eggVideoNote.textContent = '播放中，已自动暂停背景音乐与粒子动效';
     if (!bgmAudio.paused) {
       bgmPausedByVideo = true;
@@ -3926,33 +4002,74 @@
     embers.forEach((em) => { em.classList.remove('is-glow'); void em.offsetWidth; em.classList.add('is-glow'); });
     SFX.stopBlow();
     SFX.cheer();
-    clearTimeout(cakeVideoAutoTimer);
+    clearPostCandleSequence();
     pendingFireworksAfterCakeVideo = true;
 
     const r = $('cake-svg').getBoundingClientRect();
     FX.emitSmoke(r.left + r.width * 0.5, r.top + r.height * (30 / 128), 18);
+    // 轻量彩色纸屑伴随自动弹幕雨（不影响背景音乐与同步歌词播放）
+    FX.burstConfetti(window.innerWidth * 0.5, window.innerHeight * 0.34, 48);
 
     cakeImg.src = STICKERS.cheer;
     cakeImg.alt = '举手欢呼抽象奶龙';
     triggerAnim(cakeImg, 'is-jelly', 580);
-    cakeBubble.textContent = '呼！快看专属画面与烟花秀！';
+    cakeBubble.textContent = '愿望已接收！先接住满屏祝福弹幕～';
     wishBanner.classList.add('is-show');
-    cakeStatus.textContent = '愿望已接收';
+    cakeStatus.textContent = '祝福弹幕过屏中';
     blowTip.textContent = '点按钮可再点亮再许愿';
     blowBtn.textContent = '再点一次蜡烛';
     blowBtn.classList.add('alt');
 
-    // 等待蜡烛火苗熄灭过渡（220ms）结束后，自动淡入并静音播放第一个视频（保持 BGM 不中断）
+    // 同一时刻后台静默预加载第一个视频，不打断 BGM 与弹幕动画
+    preloadCakeVideoSilently();
+
+    // 触发一波全屏多轨道防重叠自动弹幕雨（GPU translate3d，无多余音效打断 BGM）
+    const autoWave = [
+      '郑悦12·28生日快乐！',
+      '张老师发来贺电！',
+      '奶龙护体',
+      '暴富暴美',
+      '学业超神',
+      '狂吃不胖',
+      '愿望统统实现！',
+      '新岁开挂，万事胜意'
+    ];
+    autoWave.forEach((msg, idx) => {
+      const tid = setTimeout(() => {
+        if (candleLit) return;
+        launchDanmaku(msg, { silent: true, minDur: 3.6, maxDur: 4.4 });
+      }, idx * 280);
+      postCandleDmTimers.push(tid);
+    });
+
+    // 约 4 秒弹幕过屏后切换视频：就绪则无缝淡入静音播放；弱网未完则再垫场最多 3 秒
     cakeVideoAutoTimer = setTimeout(() => {
-      if (candleLit) return;
-      userEnabledCakeVideo = true;
-      playCakeVideo({ showFallbackOnFail: true, restartIfEnded: true });
-    }, 240);
+      if (candleLit || document.body.classList.contains('is-starry')) return;
+      if (cakeBgVideo.readyState >= 3 || cakeBgVideo.style.display === 'none') {
+        fadeOutDanmakuThenPlayCakeVideo();
+      } else {
+        waitingForCakeVideoReady = true;
+        cakeStatus.textContent = '惊喜马上就来...';
+        cakeBubble.textContent = '惊喜马上就来，再飘一会祝福弹幕～';
+        ['惊喜马上就来...', '郑悦天天开心！', '好运正在加载中～'].forEach((msg, idx) => {
+          const tid = setTimeout(() => {
+            if (!waitingForCakeVideoReady || candleLit) return;
+            launchDanmaku(msg, { silent: true, minDur: 4.8, maxDur: 5.6 });
+          }, idx * 550);
+          postCandleDmTimers.push(tid);
+        });
+        cakeVideoGraceTimer = setTimeout(() => {
+          if (waitingForCakeVideoReady && !candleLit) {
+            fadeOutDanmakuThenPlayCakeVideo();
+          }
+        }, 3000);
+      }
+    }, 4000);
   }
 
   function relightCandle() {
     candleLit = true; blowPower = 0;
-    clearTimeout(cakeVideoAutoTimer);
+    clearPostCandleSequence();
     pendingFireworksAfterCakeVideo = false;
     userEnabledCakeVideo = false;
     cakeVidFallback.hidden = true;
@@ -4321,10 +4438,11 @@
   const laneFreeAt = new Array(laneCount).fill(0);
   const dmMascotImg = $('dm-mascot').querySelector('img');
 
-  function launchDanmaku(raw) {
+  function launchDanmaku(raw, opts = {}) {
     const text = String(raw || '').trim().slice(0, 24);
     if (!text) return;
-    SFX.unlock();
+    if (!opts.silent) SFX.unlock();
+    dmLayer.classList.remove('is-fading');
     while (dmLayer.children.length >= 30) dmLayer.firstElementChild.remove();
 
     const now = performance.now();
@@ -4338,7 +4456,9 @@
     }
 
     const fontSize = 20 + Math.floor(Math.random() * 8);
-    const durSec = 4.6 + Math.random() * 1.8;
+    const minDur = typeof opts.minDur === 'number' ? opts.minDur : 4.6;
+    const maxDur = typeof opts.maxDur === 'number' ? opts.maxDur : 6.4;
+    const durSec = minDur + Math.random() * Math.max(0.2, maxDur - minDur);
     const estWidth = text.length * fontSize + 40;
     const totalDist = window.innerWidth + estWidth * 1.25;
     const clearMs = ((estWidth + 60) / totalDist) * durSec * 1000;
@@ -4354,9 +4474,11 @@
     dmLayer.appendChild(el);
     el.addEventListener('animationend', () => el.remove(), { once: true });
 
-    triggerAnim(dmMascotImg, 'is-jelly', 460);
-    SFX.danmakuPop();
-    vibrate(10);
+    if (!opts.silent) {
+      triggerAnim(dmMascotImg, 'is-jelly', 460);
+      SFX.danmakuPop();
+      vibrate(10);
+    }
   }
 
   document.querySelectorAll('.dm-btn').forEach((btn) => {
