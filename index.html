@@ -1223,11 +1223,35 @@
     height: 100%;
     object-fit: cover;
     object-position: center 58%;
-    opacity: 0.92;
+    opacity: 0;
+    transition: opacity 480ms ease;
     pointer-events: none;
     touch-action: pan-y;
     z-index: 0;
   }
+
+  .cake-bg-video.is-visible {
+    opacity: 0.92;
+  }
+
+  .cake-vid-fallback {
+    position: absolute;
+    left: 50%;
+    top: 50%;
+    transform: translate(-50%, -50%);
+    z-index: 5;
+    padding: 10px 18px;
+    border-radius: 999px;
+    border: 3px solid var(--ink);
+    background: rgba(255, 224, 66, 0.95);
+    color: var(--ink);
+    font-size: 14px;
+    font-weight: 900;
+    box-shadow: 4px 4px 0 var(--ink);
+    touch-action: pan-y;
+  }
+
+  .cake-vid-fallback[hidden] { display: none; }
 
   .cake-bg-scrim {
     position: absolute;
@@ -2114,6 +2138,7 @@
 </header>
 
 <audio id="bgm-audio" preload="auto" loop playsinline webkit-playsinline x5-playsinline="true"></audio>
+<audio id="laugh-audio" src="./assets/laugh.mp3" preload="auto" playsinline webkit-playsinline x5-playsinline="true"></audio>
 
 <button type="button" id="lyric-bar" aria-label="点击收起或展开双语歌词">
   <span class="lyric-content" id="lyric-content">
@@ -2211,8 +2236,9 @@
     </div>
 
     <div class="cake-stage">
-      <video id="cake-bg-video" class="cake-bg-video" src="./video_1_clean.mp4" muted loop playsinline webkit-playsinline x5-playsinline="true" x5-video-player-type="h5" x5-video-player-fullscreen="false" preload="none" aria-hidden="true"></video>
+      <video id="cake-bg-video" class="cake-bg-video" data-src="./video_1_clean.mp4" muted autoplay playsinline webkit-playsinline x5-playsinline x5-video-player-type="h5-page" x5-video-player-fullscreen="false" preload="none" aria-hidden="true"></video>
       <div class="cake-bg-scrim" aria-hidden="true"></div>
+      <button type="button" class="cake-vid-fallback" id="cake-vid-fallback" hidden aria-label="点击播放视频">▶ 点击播放</button>
       <button type="button" class="cake-vid-toggle" id="cake-vid-toggle" aria-pressed="false">▶ 开启氛围视频</button>
       <div class="speech-bubble cake-bubble" id="cake-bubble">快许愿！吹灭就能放满屏烟花~</div>
       <div class="cake-hero">
@@ -3308,10 +3334,19 @@
   // 视频协同控制（所有视频均为 preload="none" 按需加载，播放任意视频时强制暂停 Canvas 粒子/烟花/星空）
   const cakeBgVideo = $('cake-bg-video');
   const cakeVidToggle = $('cake-vid-toggle');
+  const cakeVidFallback = $('cake-vid-fallback');
   const eggVideo = $('egg-video');
   const eggVideoNote = $('egg-video-note');
   let bgmPausedByVideo = false;
   let userEnabledCakeVideo = false;
+  let pendingFireworksAfterCakeVideo = false;
+  let cakeVideoAutoTimer = null;
+
+  function ensureCakeVideoSrc() {
+    if (!cakeBgVideo.getAttribute('src') && cakeBgVideo.dataset.src) {
+      cakeBgVideo.src = cakeBgVideo.dataset.src;
+    }
+  }
 
   function isAnyVideoPlaying() {
     return (!cakeBgVideo.paused && !cakeBgVideo.ended) || (!eggVideo.paused && !eggVideo.ended);
@@ -3337,41 +3372,87 @@
     cakeVidToggle.textContent = playing ? '⏸ 暂停氛围视频' : '▶ 开启氛围视频';
   }
 
-  function tryPlayCakeVideo() {
-    if (!userEnabledCakeVideo || !cakeBgVideo || cakeBgVideo.style.display === 'none') return;
+  function playCakeVideo({ showFallbackOnFail = false, restartIfEnded = false } = {}) {
+    if (!cakeBgVideo || cakeBgVideo.style.display === 'none') return;
     if (document.hidden || document.body.classList.contains('is-starry')) return;
     if (eggVideo && !eggVideo.paused) return;
+    ensureCakeVideoSrc();
+    if (restartIfEnded && cakeBgVideo.ended) {
+      try { cakeBgVideo.currentTime = 0; } catch (_) {}
+    }
     cakeBgVideo.muted = true;
+    cakeBgVideo.classList.add('is-visible');
     const p = cakeBgVideo.play();
     if (p && typeof p.then === 'function') {
-      p.then(() => setCakeVidBtnUI(true)).catch(() => setCakeVidBtnUI(false));
+      p.then(() => {
+        cakeVidFallback.hidden = true;
+        setCakeVidBtnUI(true);
+      }).catch(() => {
+        setCakeVidBtnUI(false);
+        if (showFallbackOnFail) cakeVidFallback.hidden = false;
+      });
+    } else {
+      cakeVidFallback.hidden = true;
+      setCakeVidBtnUI(!cakeBgVideo.paused);
     }
   }
+
+  function tryPlayCakeVideo() {
+    if (!userEnabledCakeVideo) return;
+    playCakeVideo({ showFallbackOnFail: true });
+  }
+
+  cakeVidFallback.addEventListener('click', (e) => {
+    e.stopPropagation();
+    SFX.unlock();
+    userEnabledCakeVideo = true;
+    playCakeVideo({ showFallbackOnFail: true, restartIfEnded: true });
+  });
 
   cakeVidToggle.addEventListener('click', (e) => {
     e.stopPropagation();
     SFX.unlock();
     if (cakeBgVideo.paused) {
       userEnabledCakeVideo = true;
-      cakeBgVideo.muted = true;
-      const p = cakeBgVideo.play();
-      if (p && typeof p.then === 'function') {
-        p.then(() => setCakeVidBtnUI(true)).catch(() => setCakeVidBtnUI(false));
-      }
+      playCakeVideo({ showFallbackOnFail: true, restartIfEnded: true });
     } else {
       userEnabledCakeVideo = false;
       cakeBgVideo.pause();
+      cakeBgVideo.classList.remove('is-visible');
+      cakeVidFallback.hidden = true;
       setCakeVidBtnUI(false);
     }
   });
 
-  cakeBgVideo.addEventListener('play', syncCanvasWithVideo);
+  cakeBgVideo.addEventListener('play', () => {
+    cakeVidFallback.hidden = true;
+    cakeBgVideo.classList.add('is-visible');
+    setCakeVidBtnUI(true);
+    syncCanvasWithVideo();
+  });
   cakeBgVideo.addEventListener('pause', () => { setCakeVidBtnUI(false); syncCanvasWithVideo(); });
-  cakeBgVideo.addEventListener('ended', () => { setCakeVidBtnUI(false); syncCanvasWithVideo(); });
+  cakeBgVideo.addEventListener('ended', () => {
+    userEnabledCakeVideo = false;
+    cakeVidFallback.hidden = true;
+    cakeBgVideo.classList.remove('is-visible');
+    setCakeVidBtnUI(false);
+    syncCanvasWithVideo();
+    if (pendingFireworksAfterCakeVideo) {
+      pendingFireworksAfterCakeVideo = false;
+      cakeStatus.textContent = '烟花绽放中';
+      FX.launchFireworksShow(6);
+    }
+  });
   cakeBgVideo.addEventListener('error', () => {
     cakeBgVideo.style.display = 'none';
     cakeVidToggle.style.display = 'none';
+    cakeVidFallback.hidden = true;
     syncCanvasWithVideo();
+    if (pendingFireworksAfterCakeVideo) {
+      pendingFireworksAfterCakeVideo = false;
+      cakeStatus.textContent = '烟花绽放中';
+      FX.launchFireworksShow(6);
+    }
   });
 
   eggVideo.addEventListener('waiting', () => {
@@ -3423,6 +3504,7 @@
   const prankPct = $('prank-pct');
   const prankReveal = $('prank-reveal');
   const prankGoBtn = $('prank-go-btn');
+  const laughAudio = $('laugh-audio');
   let prankTriggered = false;
   let prankFakeTimer = null;
 
@@ -3449,7 +3531,15 @@
     prankTriggered = true;
     clearInterval(prankFakeTimer);
     SFX.unlock();
-    // 在第 0 幕播放按钮点击事件里同步调用 audio.play() / video.play() 预热解锁并捕获异常
+    // 同步播放整蛊笑声音效 ./assets/laugh.mp3
+    if (laughAudio) {
+      try {
+        laughAudio.currentTime = 0;
+        const lp = laughAudio.play();
+        if (lp && typeof lp.catch === 'function') lp.catch(() => {});
+      } catch (_) {}
+    }
+    // 在第 0 幕播放按钮点击事件里同步调用 audio.play() 预热解锁并捕获异常
     primeMediaOnFirstGesture();
     SFX.prankGlitch();
     vibrate([30, 20, 40, 20, 60]);
@@ -3470,6 +3560,12 @@
   });
 
   prankGoBtn.addEventListener('click', () => {
+    if (laughAudio) {
+      try {
+        laughAudio.pause();
+        laughAudio.currentTime = 0;
+      } catch (_) {}
+    }
     SFX.unlock();
     SFX.boing(1.18);
     vibrate(20);
@@ -3830,10 +3926,8 @@
     embers.forEach((em) => { em.classList.remove('is-glow'); void em.offsetWidth; em.classList.add('is-glow'); });
     SFX.stopBlow();
     SFX.cheer();
-    userEnabledCakeVideo = false;
-    try { cakeBgVideo.pause(); } catch (_) {}
-    setCakeVidBtnUI(false);
-    syncCanvasWithVideo();
+    clearTimeout(cakeVideoAutoTimer);
+    pendingFireworksAfterCakeVideo = true;
 
     const r = $('cake-svg').getBoundingClientRect();
     FX.emitSmoke(r.left + r.width * 0.5, r.top + r.height * (30 / 128), 18);
@@ -3841,18 +3935,31 @@
     cakeImg.src = STICKERS.cheer;
     cakeImg.alt = '举手欢呼抽象奶龙';
     triggerAnim(cakeImg, 'is-jelly', 580);
-    cakeBubble.textContent = '呼！快看满屏烟花秀！';
+    cakeBubble.textContent = '呼！快看专属画面与烟花秀！';
     wishBanner.classList.add('is-show');
-    cakeStatus.textContent = '烟花绽放中';
+    cakeStatus.textContent = '愿望已接收';
     blowTip.textContent = '点按钮可再点亮再许愿';
     blowBtn.textContent = '再点一次蜡烛';
     blowBtn.classList.add('alt');
 
-    setTimeout(() => FX.launchFireworksShow(6), 300);
+    // 等待蜡烛火苗熄灭过渡（220ms）结束后，自动淡入并静音播放第一个视频（保持 BGM 不中断）
+    cakeVideoAutoTimer = setTimeout(() => {
+      if (candleLit) return;
+      userEnabledCakeVideo = true;
+      playCakeVideo({ showFallbackOnFail: true, restartIfEnded: true });
+    }, 240);
   }
 
   function relightCandle() {
     candleLit = true; blowPower = 0;
+    clearTimeout(cakeVideoAutoTimer);
+    pendingFireworksAfterCakeVideo = false;
+    userEnabledCakeVideo = false;
+    cakeVidFallback.hidden = true;
+    cakeBgVideo.classList.remove('is-visible');
+    try { cakeBgVideo.pause(); cakeBgVideo.currentTime = 0; } catch (_) {}
+    setCakeVidBtnUI(false);
+    syncCanvasWithVideo();
     blowFill.style.width = '0%';
     flames.forEach((f) => f.classList.remove('is-out', 'is-blowing'));
     embers.forEach((em) => em.classList.remove('is-glow'));
